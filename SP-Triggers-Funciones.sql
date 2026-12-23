@@ -25,6 +25,7 @@ SELECT * FROM Cuentas
 SELECT * FROM Detalle_Prestamo
 
 DROP PROCEDURE SP_PAGO_PRESTAMO
+GO
 CREATE PROCEDURE SP_PAGO_PRESTAMO
 @NUM_PRESTAMO INT,
 @VALOR                MONEY,
@@ -112,13 +113,6 @@ BEGIN CATCH
         ROLLBACK TRAN
     PRINT ERROR_MESSAGE()
 END CATCH
-        
-
-
-
-
-
-
  
 /*
 -- SOBRE LA BASE DE DATOS BANCO 
@@ -130,17 +124,64 @@ b)	Si el saldo es cero, verifique que la suma del campo VALOR de los registros d
 Pruebe la ejecución del SP con un cliente que tenga una cuenta corriente y un préstamo. 
 
 */
+SELECT * FROM Prestamos
+SELECT * FROM Detalle_Prestamo
+SELECT * FROM ClientexCta
+SELECT * FROM Cuentas
+GO
+DROP PROCEDURE prestamo_cancelado
+GO
+CREATE PROCEDURE prestamo_cancelado @num_prestamo int
+AS
+BEGIN
+    IF NOT EXISTS (SELECT numPrestamo FROM Prestamos WHERE numPrestamo = @num_prestamo)
+    BEGIN
+        PRINT('No existe un préstamo con el número ingresado')
+        RETURN 0
+    END
+    DECLARE @saldo money, @monto money, @pagos money
+    SELECT @saldo = saldo, @monto = monto FROM Prestamos WHERE numPrestamo = @num_prestamo
+    IF @saldo = 0
+    BEGIN
+        SELECT @pagos = ISNULL(SUM(valor), 0) FROM Detalle_Prestamo WHERE numPrestamo = @num_prestamo
+        IF @pagos <> @monto
+        BEGIN
+            PRINT('No coinciden los pagos con el monto total de préstamo')
+            RETURN 1
+        END
 
+        PRINT('El préstamo ha sido cancelado')
+        RETURN 2
+    END
+    PRINT('El préstamo todavía tiene saldo pendiente')
+    RETURN 3 
+END
+GO
 
+DECLARE @num_prestamo int, @retorno int
 
+SELECT @num_prestamo = numPrestamo
+FROM Prestamos p join Clientes c
+on p.codCliente = c.codCliente
+join ClientexCta cxc
+on c.codCliente = cxc.codCliente
+join Cuentas ct
+on cxc.numCta = ct.numCta
+WHERE tipo = 'Corriente'
 
+EXEC @retorno = prestamo_cancelado @num_prestamo
 
+IF @retorno = 0
+    PRINT('Ingrese un número de préstamo válido')
 
+IF @retorno = 1
+    PRINT('Existe una inconsistencia en los pagos del préstamo')
 
+IF @retorno = 2
+    PRINT('El préstamo ' + convert(varchar(100), @num_prestamo) + ' ha sido cancelado')
 
-
-
-
+IF @retorno = 3
+    PRINT('El préstamo ' + convert(varchar(100), @num_prestamo)+ ' todavía tiene saldo pendiente')
 
 -- TRIGGERS
 
@@ -152,7 +193,6 @@ del campo royalty quede actualizado con el valor que corresponda según los rang
 Tome en cuenta que lorange, hirange se refiere al número de unidades vendidas al año (ytd_sales) del libro.  
 Pruebe el trigger. 
 */ 
--- SOBRE LA BASE DE DATOS PEDIDOS 
 
 USE pubs
 GO
@@ -163,7 +203,9 @@ ON T.title_id = R.title_id
 SELECT * FROM roysched
 SELECT * FROM titleauthor
 SELECT * FROM SALES
-
+GO
+DROP TRIGGER UPD_YTD_SALES
+GO
 CREATE TRIGGER UPD_YTD_SALES
 ON TITLES
 FOR UPDATE
@@ -191,30 +233,71 @@ FROM TITLES T
 WHERE title_id LIKE 'BU%'
 
 SELECT * FROM TITLES T
-
-
-
+GO
 
 /* 2.	Escriba un TRIGGER para UPDATE de la tabla EMPLEADOS. Cuando se actualiza el campo REPORTA_A escribir un mensaje que indique, " El empleado (nombre y apellido del empleado)  ha cambiado de jefe directo:  
 Jefe anterior fue: Nombre y apellido del jefe anterior.Jefe nuevo es: Nombre y apellido del nuevo Jefe.
 */
+-- SOBRE LA BASE DE DATOS PEDIDOS 
+USE PEDIDOS
+GO
+SELECT * FROM EMPLEADOS
+EXEC SP_HELP EMPLEADOS
+GO
+DROP TRIGGER empleados_upd
+GO
+CREATE TRIGGER empleados_upd
+ON EMPLEADOS
+AFTER UPDATE
+AS
+BEGIN
+    IF UPDATE(REPORTA_A)
+    BEGIN
+        DECLARE @mensaje varchar(max)
 
+        SELECT @mensaje = STRING_AGG(
+            CAST(
+                'El empleado ' + RTRIM(i.NOMBRE) + ' ' + RTRIM(i.APELLIDO) +
+                ' ha cambiado de jefe directo: ' +
+                'Jefe anterior fue: ' +
+                ISNULL(RTRIM(ja.NOMBRE) + ' ' + RTRIM(ja.APELLIDO), 'Sin jefe') +
+                '. Jefe nuevo es: ' +
+                ISNULL(RTRIM(jn.NOMBRE) + ' ' + RTRIM(jn.APELLIDO) + '.', 'Sin jefe.')
+                AS varchar(max)
+            ),
+            CHAR(13) + CHAR(10)
+        )
+        FROM inserted i
+        JOIN deleted d
+            ON i.EMPLEADOID = d.EMPLEADOID
+        LEFT JOIN EMPLEADOS ja
+            ON d.REPORTA_A = ja.EMPLEADOID
+        LEFT JOIN EMPLEADOS jn
+            ON i.REPORTA_A = jn.EMPLEADOID
 
+        PRINT @mensaje
+    END
+END
+GO
 
+UPDATE EMPLEADOS
+SET REPORTA_A = 4
+WHERE REPORTA_A = 3
+GO
 
 -- FUNCIONES CREADAS POR EL USUARIO 
-       
+/*      
 -- SOBRE LA BASE DE DATOS PUBS 
--- 1.	Escriba una función de tabla en línea que muestre el job_desc y el número de empleados asociados a ese job_desc. La función recibe el job_id como parámetro.  
+1.	Escriba una función de tabla en línea que muestre el job_desc y el número de empleados asociados a ese job_desc. La función recibe el job_id como parámetro.  
 
--- Pruebe la función.
+Pruebe la función.
+*/
 
 USE PUBS 
 GO
 SELECT * FROM JOBS
 SELECT * FROM employee
-
-
+GO
 CREATE FUNCTION EMP_JOB_DESC (@JOB_ID INT)
 RETURNS TABLE
 AS
@@ -224,28 +307,59 @@ AS
         ON E.job_id = J.job_id
         WHERE J.JOB_ID = @JOB_ID
         GROUP BY JOB_DESC)
-
-
+GO
 SELECT * FROM EMP_JOB_DESC(9)
+GO
 
+/* 2.	Escriba una función de tabla de múltiples instrucciones que recibe como parámetro el nombre de una editorial 
+        y devuelve una tabla que contiene la lista de libros publicados por la editorial con el total (en dinero) que ha representado 
+        la venta anual de cada libro. 
 
+        Pruebe la función
+*/
 
+USE PUBS
+GO
+SELECT * FROM titles
+EXEC sp_help titles
+SELECT * FROM publishers
+GO
+CREATE FUNCTION libros_editorial (@nombre_editorial varchar(30))
+RETURNS @libros TABLE (title_id tid, title varchar(80), type char(12), total_anual money)
+AS
+BEGIN
+    INSERT @libros
+    SELECT t.title_id, title, type, ytd_sales*price
+    FROM titles t join publishers p
+    on t.pub_id = p.pub_id
+    WHERE pub_name = @nombre_editorial
+    RETURN
+END
+GO
 
+SELECT * FROM dbo.libros_editorial('New Moon Books')
+GO
 
-
--- 2.	Escriba una función de tabla de múltiples instrucciones que recibe como parámetro el nombre de una editorial 
--- y devuelve una tabla que contiene la lista de libros publicados por la editorial con el total (en dinero) que ha representado 
--- la venta anual de cada libro. 
-
--- Pruebe la función
-
-
-
-
-
-
-
-
-3.	Escriba una función escalar que muestre cuántos títulos de libros distintos ha vendido cada tienda. La función recibe como parámetro el id de la tienda. 
+/* 3.	Escriba una función escalar que muestre cuántos títulos de libros distintos ha vendido cada tienda. La función recibe como parámetro el id de la tienda. 
 
 Prueba la función en un select que muestre el nombre de la tienda y el resultado de la función. 
+*/
+
+SELECT * FROM titles
+SELECT * FROM sales
+GO
+CREATE FUNCTION titulos_tienda (@id_tienda int)
+RETURNS INT
+AS
+BEGIN
+    DECLARE @num_libros int
+    SELECT @num_libros = count(distinct t.title_id)
+    FROM titles t join sales s
+    on t.title_id = s.title_id
+    WHERE stor_id = @id_tienda
+    RETURN(@num_libros)
+END
+GO
+
+SELECT stor_name, dbo.titulos_tienda(stor_id) AS titulos_vendidos
+FROM stores
