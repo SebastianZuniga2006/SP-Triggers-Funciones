@@ -94,16 +94,23 @@ BEGIN TRY
     @SALDO_PRESTAMO_NUEVO = @SALDO_PRESTAMO OUTPUT,
     @SALDO_CUENTA_NUEVO = @SALDO_CUENTA OUTPUT
     IF @COD_RETORNO = 0
+        BEGIN
         PRINT 'PAGO REGISTRADO EXITOSAMENTE'
-    
+        SELECT @SALDO_PRESTAMO AS 'SALDO PENDIENTE POR PAGAR', @SALDO_CUENTA AS 'DINERO EN LA CUENTA'
+        END
+    ELSE
+        BEGIN
+        SELECT CASE @COD_RETORNO
+        WHEN 10 THEN 'ERROR 10: EL PRESTAMO INDICADO NO EXISTE'
+        WHEN 20 THEN 'ERROR 20: EL CLIENTE NO POSEE UNA CUENTA CORRIENTE ACTIVA'
+        WHEN 30 THEN 'ERROR 30: EL MONTO INDICADO EXCEDE EL SALDO EFECTIVO DE LA CUENTA CORRIENTE'
+        END
+    END
 END TRY
 BEGIN CATCH
     IF @@TRANCOUNT > 0
         ROLLBACK TRAN
-    SELECT CASE @COD_RETORNO
-        WHEN 10 THEN 'ERROR 10: EL PRESTAMO INDICADO NO EXISTE'
-        WHEN 20 THEN 'ERROR 20: EL CLIENTE NO POSEE UNA CUENTA CORRIENTE ACTIVA'
-        WHEN 30 THEN 'ERROR 30: EL MONTO INDICADO EXCEDE EL SALDO EFECTIVO DE LA CUENTA CORRIENTE'
+    PRINT ERROR_MESSAGE()
 END CATCH
         
 
@@ -140,7 +147,8 @@ Pruebe la ejecución del SP con un cliente que tenga una cuenta corriente y un p
 /* 
 -- SOBRE LA BASE DE DATOS PUBS 
 
-1.	Escriba un trigger de UPDATE en la tabla TITTLES. Si se actualiza el campo ytd_sales, debe  verificar que el valor del campo royalty quede actualizado con el valor que corresponda según los rangos lorange, hirange de la tabla roysched. 
+1.	Escriba un trigger de UPDATE en la tabla TITTLES. Si se actualiza el campo ytd_sales, debe  verificar que el valor 
+del campo royalty quede actualizado con el valor que corresponda según los rangos lorange, hirange de la tabla roysched. 
 Tome en cuenta que lorange, hirange se refiere al número de unidades vendidas al año (ytd_sales) del libro.  
 Pruebe el trigger. 
 */ 
@@ -149,12 +157,40 @@ Pruebe el trigger.
 USE pubs
 GO
 
-SELECT * FROM TITLES
+SELECT * FROM TITLES T
+JOIN ROYSCHED R
+ON T.title_id = R.title_id
 SELECT * FROM roysched
 SELECT * FROM titleauthor
 SELECT * FROM SALES
 
+CREATE TRIGGER UPD_YTD_SALES
+ON TITLES
+FOR UPDATE
+AS
+    BEGIN
+    IF UPDATE(YTD_SALES)
+        BEGIN
+        UPDATE T
+        SET T.ROYALTY = R.ROYALTY
+        FROM TITLES T
+        JOIN roysched R
+        ON T.title_id = R.title_id
+        JOIN INSERTED I
+        ON T.title_id = I.title_id
+        WHERE I.ytd_sales BETWEEN R.lorange AND R.hirange
+        AND I.royalty <> R.royalty
+        END
+    END
+GO
 
+DECLARE @VENTAS_NUEVAS_BU INT = 1000
+UPDATE T
+SET T.ytd_sales = T.YTD_SALES + @VENTAS_NUEVAS_BU
+FROM TITLES T
+WHERE title_id LIKE 'BU%'
+
+SELECT * FROM TITLES T
 
 
 
